@@ -29,7 +29,7 @@
 set -euo pipefail
 
 HOST="${VPS:-debian@57.129.41.126}"
-DEST="${BACKUP_DIR:-$HOME/Sauvegardes/alto}"
+DEST="${BACKUP_DIR:-$HOME/Workspace/Sauvegardes/alto}"
 
 mkdir -p "$DEST/dumps" "$DEST/uploads"
 
