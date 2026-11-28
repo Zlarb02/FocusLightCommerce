@@ -2,6 +2,7 @@ import { Router, Request, Response } from "express";
 import { storage } from "../storage/index.js";
 import { handleError, requireAuth } from "../middleware/middlewares.js";
 import { notificationService } from "../services/notificationService.js";
+import { buildConfirmationData } from "../services/orderConfirmation.js";
 
 const router = Router();
 
@@ -125,6 +126,47 @@ router.post(
       );
 
       res.json({ ...result, order: updated });
+    } catch (error) {
+      handleError(res, error);
+    }
+  }
+);
+
+/**
+ * Renvoie le mail de confirmation de commande (client + copie admin),
+ * depuis la gestion, quand il n'est pas parti au moment de la commande.
+ */
+router.post(
+  "/:id/resend-confirmation",
+  requireAuth,
+  async (req: Request, res: Response): Promise<void> => {
+    try {
+      const id = parseInt(req.params.id);
+      const order = await storage.getOrderById(id);
+      if (!order) {
+        res.status(404).json({ message: "Order not found" });
+        return;
+      }
+
+      const result = await notificationService.sendOrderConfirmation(
+        await buildConfirmationData(id)
+      );
+
+      if (!result.customerEmailSent) {
+        res.status(502).json({
+          message: "Échec de l'envoi du mail de confirmation au client",
+          customerEmailSent: false,
+          adminEmailSent: result.adminEmailSent,
+        });
+        return;
+      }
+
+      const updated = await storage.markConfirmationEmailSent(id);
+      res.json({
+        customerEmailSent: true,
+        adminEmailSent: result.adminEmailSent,
+        order: updated,
+      });
     } catch (error) {
       handleError(res, error);
     }

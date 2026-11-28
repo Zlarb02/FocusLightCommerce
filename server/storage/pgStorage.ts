@@ -169,6 +169,12 @@ export class PgStorage implements IStorage {
     );
   }
 
+  async markConfirmationEmailSent(
+    id: number
+  ): Promise<OrderWithParsedRelay | undefined> {
+    return this.orderStorage.markConfirmationEmailSent(id);
+  }
+
   async clearShippingSmsSent(
     id: number
   ): Promise<OrderWithParsedRelay | undefined> {

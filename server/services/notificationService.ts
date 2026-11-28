@@ -70,15 +70,30 @@ class NotificationService {
     });
 
     console.log("✅ Transporteur SMTP configuré");
+
+    // Vérifie l'identification au démarrage : un mot de passe refusé par
+    // Gmail doit se voir dans les logs avant la première commande.
+    this.transporter
+      .verify()
+      .then(() => console.log("✅ SMTP : identification acceptée"))
+      .catch((error) =>
+        console.error(
+          "❌ SMTP : identification REFUSÉE — aucun mail ne partira :",
+          error?.code,
+          error?.response || error?.message
+        )
+      );
   }
 
   async sendOrderConfirmation(data: OrderConfirmationData): Promise<{
     invoiceNumber: string;
     invoiceHTML: string;
+    customerEmailSent: boolean;
+    adminEmailSent: boolean;
   }> {
     try {
-      console.log("� =============== DÉBUT ENVOI EMAIL ===============");
-      console.log("�🔍 DEBUG - Données reçues dans sendOrderConfirmation:");
+      console.log("📧 =============== DÉBUT ENVOI EMAIL ===============");
+      console.log("🔍 DEBUG - Données reçues dans sendOrderConfirmation:");
       console.log("  - customerEmail:", data.customerEmail);
       console.log("  - orderNumber:", data.orderNumber);
       console.log("  - relayPoint:", data.relayPoint);
@@ -93,21 +108,21 @@ class NotificationService {
         await invoiceService.generateInvoiceHTMLOnly(data);
 
       // 2. Email au client avec facture HTML uniquement
-      await this.sendCustomerEmail(data, {
+      const customerEmailSent = await this.sendCustomerEmail(data, {
         invoiceNumber,
         invoiceHTML,
       });
 
-      // 3. Email admin avec toutes les infos
-      await this.sendAdminNotification(data, {
+      // 3. Email admin avec toutes les infos (tenté même si le client a échoué)
+      const adminEmailSent = await this.sendAdminNotification(data, {
         invoiceNumber,
         invoiceHTML,
       });
 
       // 4. Log et sauvegarde pour backup
-      this.logAndSaveOrder(data);
+      this.logAndSaveOrder(data, { customerEmailSent, adminEmailSent });
 
-      return { invoiceNumber, invoiceHTML };
+      return { invoiceNumber, invoiceHTML, customerEmailSent, adminEmailSent };
     } catch (error) {
       console.error("❌ =============== ERREUR EMAIL ===============");
       console.error("📧 Détails de l'erreur email:", error);
@@ -314,7 +329,7 @@ class NotificationService {
   private async sendCustomerEmail(
     data: OrderConfirmationData,
     invoice: { invoiceNumber: string; invoiceHTML: string }
-  ): Promise<void> {
+  ): Promise<boolean> {
     const emailHtml = this.generateCustomerEmailHtml(data, invoice);
 
     try {
@@ -340,6 +355,7 @@ class NotificationService {
         `Sujet: Alto Lille — Commande ${data.orderNumber} confirmée · Facture ${invoice.invoiceNumber}`
       );
       console.log("---");
+      return true;
     } catch (error) {
       console.error("❌ Erreur envoi email client:", error);
       // En cas d'erreur, on log quand même les détails pour debug
@@ -350,13 +366,14 @@ class NotificationService {
         `Sujet: Alto Lille — Commande ${data.orderNumber} confirmée · Facture ${invoice.invoiceNumber}`
       );
       console.log("---");
+      return false;
     }
   }
 
   private async sendAdminNotification(
     data: OrderConfirmationData,
     invoice: { invoiceNumber: string; invoiceHTML: string }
-  ): Promise<void> {
+  ): Promise<boolean> {
     const adminHtml = this.generateAdminEmailHtml(data, invoice);
 
     try {
@@ -382,6 +399,7 @@ class NotificationService {
         `Sujet: 🔔 Nouvelle commande ${data.orderNumber} à préparer · Facture ${invoice.invoiceNumber}`
       );
       console.log("---");
+      return true;
     } catch (error) {
       console.error("❌ Erreur envoi email admin:", error);
       // En cas d'erreur, on log quand même les détails pour debug
@@ -392,6 +410,7 @@ class NotificationService {
         `Sujet: 🔔 Nouvelle commande ${data.orderNumber} à préparer · Facture ${invoice.invoiceNumber}`
       );
       console.log("---");
+      return false;
     }
   }
 
@@ -698,22 +717,35 @@ class NotificationService {
     };
   }
 
-  private logAndSaveOrder(data: OrderConfirmationData): void {
+  private logAndSaveOrder(
+    data: OrderConfirmationData,
+    sent: { customerEmailSent: boolean; adminEmailSent: boolean }
+  ): void {
     console.log("\n🚀 === COMMANDE TRAITÉE ===");
-    console.log("📧 Email client envoyé à:", data.customerEmail);
-    console.log("📧 Notification admin envoyée à:", this.adminEmail);
+    console.log(
+      sent.customerEmailSent ? "📧 Email client envoyé à:" : "❌ Email client NON envoyé à:",
+      data.customerEmail
+    );
+    console.log(
+      sent.adminEmailSent ? "📧 Notification admin envoyée à:" : "❌ Notification admin NON envoyée à:",
+      this.adminEmail
+    );
     console.log("🆔 Commande:", data.orderNumber);
     console.log("👤 Client:", data.customerName);
     console.log("📱 Téléphone:", data.customerPhone);
-    console.log("💰 Montant:", data.totalAmount.toFixed(2), "€");
+    // totalAmount arrive en euros ÷ 100 (convention des gabarits)
+    console.log("💰 Montant:", (data.totalAmount * 100).toFixed(2), "€");
     console.log("📍 Point relais:", data.relayPoint?.name || "Non spécifié");
     console.log("============================\n");
 
     // Sauvegarde de backup
-    this.saveOrderBackup(data);
+    this.saveOrderBackup(data, sent);
   }
 
-  private saveOrderBackup(data: OrderConfirmationData): void {
+  private saveOrderBackup(
+    data: OrderConfirmationData,
+    sent: { customerEmailSent: boolean; adminEmailSent: boolean }
+  ): void {
     try {
       const orderData = {
         timestamp: new Date().toISOString(),
@@ -728,8 +760,8 @@ class NotificationService {
         relayPoint: data.relayPoint,
         status: "nouvelle",
         emailsSent: {
-          customer: true,
-          admin: true,
+          customer: sent.customerEmailSent,
+          admin: sent.adminEmailSent,
           sentAt: new Date().toISOString(),
         },
       };

@@ -158,6 +158,24 @@ export class PgOrderStorage {
     return this.mapRowToOrder(result.rows[0]);
   }
 
+  /** Enregistre que le mail de confirmation est bien parti chez le client. */
+  async markConfirmationEmailSent(
+    id: number
+  ): Promise<OrderWithParsedRelay | undefined> {
+    const result = await db.execute(
+      sql`UPDATE orders
+          SET confirmation_email_sent_at = NOW()
+          WHERE id = ${id}
+          RETURNING *`
+    );
+
+    if (result.rowCount === 0 || result.rowCount === undefined) {
+      return undefined;
+    }
+
+    return this.mapRowToOrder(result.rows[0]);
+  }
+
   /**
    * Annule le marquage "SMS envoyé" (fausse manip depuis la gestion).
    * Ne touche pas au statut de la commande.
@@ -282,6 +300,9 @@ export class PgOrderStorage {
         : null,
       shippingSmsSentAt: row.shipping_sms_sent_at
         ? new Date(row.shipping_sms_sent_at)
+        : null,
+      confirmationEmailSentAt: row.confirmation_email_sent_at
+        ? new Date(row.confirmation_email_sent_at)
         : null,
     };
   }

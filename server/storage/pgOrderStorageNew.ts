@@ -222,6 +222,9 @@ export class PgOrderStorage {
       shippingSmsSentAt: row.shipping_sms_sent_at
         ? new Date(row.shipping_sms_sent_at)
         : null,
+      confirmationEmailSentAt: row.confirmation_email_sent_at
+        ? new Date(row.confirmation_email_sent_at)
+        : null,
     };
   }
 

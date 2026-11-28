@@ -4,6 +4,7 @@ import { storage } from "../storage/index.js";
 import { checkoutSchema } from "../../shared/schema.js";
 import { handleError } from "../middleware/middlewares.js";
 import { notificationService } from "../services/notificationService.js";
+import { buildConfirmationData } from "../services/orderConfirmation.js";
 import path from "path";
 import fs from "fs";
 
@@ -57,90 +58,67 @@ router.post("/", async (req: Request, res: Response): Promise<void> => {
 
     // Créer les articles de commande et récupérer les détails produits pour l'email
     console.log("🔄 Traitement des articles:", data.items.length);
-    const emailItems: Array<{
-      productName: string;
-      variationValue: string;
-      quantity: number;
-      price: number;
-    }> = [];
-    await Promise.all(
-      data.items.map(async (item: any, index: number) => {
-        console.log(`🔄 Traitement article ${index + 1}:`, item);
+    // Le panier envoie l'id de la VARIATION dans `productId` (cf. checkoutSchema).
+    // On retrouve donc la variation par son id, puis son produit parent.
+    const allProducts = await storage.getAllProducts();
+    for (const [index, item] of data.items.entries()) {
+      console.log(`🔄 Traitement article ${index + 1}:`, item);
 
-        // Récupérer les détails complets du produit pour l'email
-        const product = await storage.getProductById(item.productId);
-        console.log(
-          `📦 Produit ${item.productId} trouvé:`,
-          product ? "Oui" : "Non"
-        );
+      let product = allProducts.find((p) =>
+        p.variations?.some((v) => v.id === item.productId)
+      );
+      let variation = product?.variations?.find((v) => v.id === item.productId);
 
-        const variation = product?.variations?.find(
+      // Repli : ancien format où productId était l'id du produit
+      if (!variation) {
+        product = allProducts.find((p) => p.id === item.productId);
+        variation = product?.variations?.find(
           (v) =>
             v.variationType === item.variationType &&
             v.variationValue === item.variationValue
         );
-        console.log(`🎨 Variation trouvée:`, variation ? "Oui" : "Non");
+      }
+      console.log(
+        `📦 Produit: ${product?.name ?? "introuvable"} · variation: ${
+          variation ? variation.id : "introuvable"
+        }`
+      );
 
-        const productName = product?.name || "Produit";
-        const variationDisplay = item.variationValue || "";
+      const productName = product?.name || "Produit";
 
-        // Créer l'article en base
-        console.log(`💾 Création order item pour commande ${order.id}`);
-        await storage.createOrderItem({
-          orderId: order.id,
-          productId: item.productId,
-          productName: productName,
-          variationType: item.variationType || null,
-          variationValue: item.variationValue || null,
-          quantity: item.quantity,
-          unitPrice: item.price / 100, // Stocker en euros
-          totalPrice: (item.price * item.quantity) / 100, // Stocker en euros
-        });
-
-        // Ajouter aux données pour l'email
-        emailItems.push({
-          productName: productName,
-          variationValue: variationDisplay,
-          quantity: item.quantity,
-          price: item.price / 100, // Déjà converti, pas besoin de rediviser
-        });
-
-        // Mise à jour du stock de la variation
-        if (variation) {
-          console.log(`📉 Mise à jour stock pour produit ${item.productId}`);
-          await storage.updateVariationStock(item.productId, -item.quantity);
-        }
-      })
-    );
-    console.log("✅ Tous les articles traités");
-
-    // Envoi des notifications email avec facture
-    try {
-      console.log("📧 Données relayPoint pour email:", order.relayPoint);
-      const invoice = await notificationService.sendOrderConfirmation({
-        orderId: order.id, // Ajouter l'orderId manquant
-        customerEmail: customer.email,
-        customerPhone: customer.phone || "",
-        customerName: `${customer.firstName} ${customer.lastName}`,
-        orderNumber: order.orderNumber || `ALTO-${order.id}`,
-        items: emailItems, // Utiliser les données enrichies
-        totalAmount: order.totalAmount / 100, // Convertir centimes en euros,
-        relayPoint: order.relayPoint
-          ? {
-              name: order.relayPoint.name || "",
-              address: order.relayPoint.address || "",
-              city: order.relayPoint.city || "",
-              postalCode: order.relayPoint.postalCode || "",
-            }
-          : null,
+      // Créer l'article en base (convention historique : prix ÷ 100,
+      // compensée à l'affichage dans la gestion et les mails)
+      await storage.createOrderItem({
+        orderId: order.id,
+        productId: product?.id ?? item.productId,
+        productName: productName,
+        variationType: item.variationType || null,
+        variationValue: item.variationValue || null,
+        quantity: item.quantity,
+        unitPrice: item.price / 100,
+        totalPrice: (item.price * item.quantity) / 100,
       });
 
-      console.log(
-        `✅ Email envoyé et facture générée: ${invoice.invoiceNumber}`
+      // Mise à jour du stock de la variation (par son id)
+      if (variation) {
+        console.log(`📉 Stock variation ${variation.id} : -${item.quantity}`);
+        await storage.updateVariationStock(variation.id, -item.quantity);
+      }
+    }
+    console.log("✅ Tous les articles traités");
+
+    // Envoi des notifications email avec facture.
+    // Un échec d'envoi ne bloque pas la commande (le paiement est déjà passé),
+    // mais il est enregistré : la gestion affiche « confirmation non envoyée ».
+    try {
+      const result = await notificationService.sendOrderConfirmation(
+        await buildConfirmationData(order.id)
       );
+      if (result.customerEmailSent) {
+        await storage.markConfirmationEmailSent(order.id);
+      }
     } catch (emailError) {
-      console.error("Erreur envoi email:", emailError);
-      // On continue même si l'email échoue
+      console.error("❌ Erreur envoi des emails de commande:", emailError);
     }
 
     console.log("✅ Commande finalisée avec succès:", {
@@ -187,8 +165,12 @@ router.post(
         amount: Math.round(amount * 100), // Stripe utilise les centimes
         currency,
         metadata,
+        // Pas de moyen de paiement à redirection (PayPal, Klarna…) : le site
+        // crée la commande après confirmation sans quitter la page, une
+        // redirection ferait payer le client sans créer sa commande.
         automatic_payment_methods: {
           enabled: true,
+          allow_redirects: "never",
         },
       });
 

@@ -72,6 +72,9 @@ export interface IStorage {
     smsSent: boolean
   ): Promise<OrderWithParsedRelay | undefined>;
   clearShippingSmsSent(id: number): Promise<OrderWithParsedRelay | undefined>;
+  markConfirmationEmailSent(
+    id: number
+  ): Promise<OrderWithParsedRelay | undefined>;
 
   // Order Items
   getOrderItemsByOrderId(orderId: number): Promise<OrderItem[]>;

@@ -53,6 +53,7 @@ type OrderWithDetails = {
   deliveredAt: string | null;
   shippingEmailSentAt: string | null;
   shippingSmsSentAt: string | null;
+  confirmationEmailSentAt: string | null;
   relayPoint: {
     name: string;
     address: string;
@@ -147,12 +148,56 @@ export default function Commandes() {
       toast({
         title: "Erreur",
         description:
-          "L'envoi de la notification d'expédition a échoué. Vérifiez la configuration email.",
+          "L'email d'expédition n'a pas pu partir. Prévenez Etienne.",
         variant: "destructive",
       });
       console.error(error);
     },
   });
+
+  // Renvoie le mail de confirmation de commande (client + copie à Anatole)
+  const { mutate: resendConfirmation, isPending: isResending } = useMutation({
+    mutationFn: async (id: number) => {
+      return apiRequest<{ order: OrderWithDetails }>(
+        "POST",
+        `/api/orders/${id}/resend-confirmation`
+      );
+    },
+    onSuccess: (data: { order: OrderWithDetails }) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/orders"] });
+      setSelectedOrder((prev) =>
+        prev
+          ? {
+              ...prev,
+              confirmationEmailSentAt: data.order?.confirmationEmailSentAt,
+            }
+          : prev
+      );
+      toast({
+        title: "Confirmation envoyée ✉️",
+        description: "Le client a reçu le mail de confirmation et sa facture.",
+      });
+    },
+    onError: (error) => {
+      toast({
+        title: "Erreur",
+        description:
+          "Le mail de confirmation n'a pas pu partir. Prévenez Etienne.",
+        variant: "destructive",
+      });
+      console.error(error);
+    },
+  });
+
+  const handleResendConfirmation = (order: OrderWithDetails) => {
+    if (
+      window.confirm(
+        `Envoyer le mail de confirmation et la facture à ${order.customer.firstName} ${order.customer.lastName} (${order.customer.email}) ?`
+      )
+    ) {
+      resendConfirmation(order.id);
+    }
+  };
 
   const handleNotifyShipping = (order: OrderWithDetails) => {
     const alreadySent = Boolean(order.shippingEmailSentAt);
@@ -461,6 +506,29 @@ export default function Commandes() {
 
                 <h3 className="font-medium mb-2 mt-4">Suivi & notifications</h3>
                 <div className="bg-muted p-4 rounded-md text-sm space-y-1">
+                  <p className="flex items-center gap-2 flex-wrap">
+                    <span>
+                      <span className="font-medium">
+                        Mail de confirmation :
+                      </span>{" "}
+                      {selectedOrder.confirmationEmailSentAt
+                        ? `Envoyé le ${new Date(
+                            selectedOrder.confirmationEmailSentAt
+                          ).toLocaleString()}`
+                        : "Non envoyé"}
+                    </span>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-6 px-2"
+                      disabled={isResending}
+                      onClick={() => handleResendConfirmation(selectedOrder)}
+                    >
+                      {selectedOrder.confirmationEmailSentAt
+                        ? "Renvoyer"
+                        : "Envoyer"}
+                    </Button>
+                  </p>
                   <p>
                     <span className="font-medium">Colis livré :</span>{" "}
                     {selectedOrder.deliveredAt

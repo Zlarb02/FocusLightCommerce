@@ -164,6 +164,12 @@ async function migrateOrderColumns() {
       console.log("✅ Colonnes de notifications d'expédition existent déjà");
     }
 
+    // Suivi du mail de confirmation de commande (null = jamais parti)
+    await db.execute(
+      sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS confirmation_email_sent_at timestamp`
+    );
+    console.log("✅ Colonne confirmation_email_sent_at présente");
+
     // 2. Enrichir la table order_items
     console.log("Migration de la table order_items...");
 
@@ -344,7 +350,8 @@ async function createTablesDirectly() {
         shipped_at TIMESTAMP,
         delivered_at TIMESTAMP,
         shipping_email_sent_at TIMESTAMP,
-        shipping_sms_sent_at TIMESTAMP
+        shipping_sms_sent_at TIMESTAMP,
+        confirmation_email_sent_at TIMESTAMP
       )
     `);
 

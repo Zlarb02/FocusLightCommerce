@@ -300,6 +300,8 @@ function StripePaymentFormInner({
           description: errorMessage,
           variant: "destructive",
         });
+        // Le client peut corriger sa carte et réessayer
+        setIsSubmitted(false);
       } else if (result.paymentIntent) {
         // Paiement réussi
         if (result.paymentIntent.status === "succeeded") {
@@ -327,6 +329,26 @@ function StripePaymentFormInner({
             // En cas d'erreur, rediriger vers la page d'accueil avec un message
             onSuccess(0, "ERROR_" + result.paymentIntent.id);
           }
+        } else if (result.paymentIntent.status === "processing") {
+          // Paiement accepté mais pas encore confirmé par la banque :
+          // on ne crée pas la commande, on prévient le client.
+          toast({
+            title: "Paiement en cours de validation",
+            description:
+              "Votre banque n'a pas encore confirmé le paiement. Nous vous recontactons par email dès sa validation.",
+          });
+        } else {
+          console.error(
+            "Statut de paiement inattendu:",
+            result.paymentIntent.status
+          );
+          toast({
+            title: "Paiement non finalisé",
+            description:
+              "Le paiement n'a pas abouti. Aucun montant n'a été débité, vous pouvez réessayer.",
+            variant: "destructive",
+          });
+          setIsSubmitted(false);
         }
       }
     } catch (error) {

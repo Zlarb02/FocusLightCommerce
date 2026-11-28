@@ -113,6 +113,8 @@ export const orders = pgTable("orders", {
   // Suivi des notifications d'expédition (null = pas encore envoyé)
   shippingEmailSentAt: timestamp("shipping_email_sent_at"),
   shippingSmsSentAt: timestamp("shipping_sms_sent_at"),
+  // Mail de confirmation de commande au client (null = jamais parti)
+  confirmationEmailSentAt: timestamp("confirmation_email_sent_at"),
 });
 
 export const insertOrderSchema = createInsertSchema(orders).omit({
